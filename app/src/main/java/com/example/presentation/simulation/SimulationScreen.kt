@@ -11,8 +11,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
-import com.example.data.remote.SimulationInteraction
-import com.example.data.remote.SimulationStatusResponse
+import com.example.data.remote.SimulationPostDto
+import com.example.data.remote.SimulationStatusDto
 import com.example.data.repository.MiroFishRepository
 import kotlinx.coroutines.launch
 
@@ -22,9 +22,8 @@ fun SimulationScreen(repository: MiroFishRepository) {
     val scope = rememberCoroutineScope()
     var topic by remember { mutableStateOf("Estrategia de expansión regional en mercado tecnológico") }
     var rounds by remember { mutableIntStateOf(5) }
-    var agentCount by remember { mutableIntStateOf(4) }
-    var status by remember { mutableStateOf<SimulationStatusResponse?>(null) }
-    var interactions by remember { mutableStateOf<List<SimulationInteraction>>(emptyList()) }
+    var status by remember { mutableStateOf<SimulationStatusDto?>(null) }
+    var posts by remember { mutableStateOf<List<SimulationPostDto>>(emptyList()) }
     var isRunning by remember { mutableStateOf(false) }
 
     Scaffold(
@@ -55,32 +54,22 @@ fun SimulationScreen(repository: MiroFishRepository) {
                             label = { Text("Tema o Escenario") },
                             modifier = Modifier.fillMaxWidth()
                         )
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            OutlinedTextField(
-                                value = rounds.toString(),
-                                onValueChange = { rounds = it.toIntOrNull() ?: 5 },
-                                label = { Text("Rondas") },
-                                modifier = Modifier.weight(1f)
-                            )
-                            OutlinedTextField(
-                                value = agentCount.toString(),
-                                onValueChange = { agentCount = it.toIntOrNull() ?: 4 },
-                                label = { Text("Agentes") },
-                                modifier = Modifier.weight(1f)
-                            )
-                        }
+                        OutlinedTextField(
+                            value = rounds.toString(),
+                            onValueChange = { rounds = it.toIntOrNull() ?: 5 },
+                            label = { Text("Rondas Máximas") },
+                            modifier = Modifier.fillMaxWidth()
+                        )
 
                         Button(
                             onClick = {
                                 isRunning = true
                                 scope.launch {
-                                    val res = repository.startSimulation(1L, topic, rounds, agentCount)
-                                    status = res
+                                    val res = repository.createAndStartSimulation(1L, "default_project_id", null, rounds)
+                                    status = res.getOrNull()
                                     kotlinx.coroutines.delay(1500)
-                                    interactions = repository.getInteractions(1L)
+                                    val postRes = repository.getSimulationPosts("default_sim_id")
+                                    posts = postRes.getOrNull() ?: emptyList()
                                     isRunning = false
                                 }
                             },
@@ -113,7 +102,7 @@ fun SimulationScreen(repository: MiroFishRepository) {
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
                                 Text("Estado: ${status?.status?.uppercase()}", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
-                                Text("Ronda ${status?.currentRound} / ${status?.totalRounds}", style = MaterialTheme.typography.bodyMedium)
+                                Text("Ronda ${status?.current_round} / ${status?.total_rounds}", style = MaterialTheme.typography.bodyMedium)
                             }
                             LinearProgressIndicator(
                                 progress = { status?.progress ?: 1.0f },
@@ -125,15 +114,15 @@ fun SimulationScreen(repository: MiroFishRepository) {
             }
 
             item {
-                Text("Feed de Interacciones en Vivo", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onBackground)
+                Text("Feed de Publicaciones en Vivo", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onBackground)
             }
 
-            if (interactions.isEmpty()) {
+            if (posts.isEmpty()) {
                 item {
-                    Text("No hay interacciones recientes. Inicia una simulación para ver el flujo multiagente.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("No hay publicaciones recientes. Inicia una simulación para ver el flujo multiagente en tiempo real.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             } else {
-                items(interactions) { item ->
+                items(posts) { item ->
                     Card(
                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
                         modifier = Modifier.fillMaxWidth()
@@ -143,8 +132,8 @@ fun SimulationScreen(repository: MiroFishRepository) {
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
-                                Text(text = item.agentName, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
-                                Badge { Text(item.sentiment) }
+                                Text(text = item.agent_name, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
+                                Badge { Text(item.sentiment ?: "Neutral") }
                             }
                             Text(text = item.content, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface)
                             Text(text = "Hora: ${item.timestamp}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)

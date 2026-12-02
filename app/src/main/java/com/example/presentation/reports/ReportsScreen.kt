@@ -11,7 +11,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
-import com.example.data.remote.ReportResponse
+import com.example.data.remote.ReportDetailResponse
 import com.example.data.repository.MiroFishRepository
 import kotlinx.coroutines.launch
 
@@ -19,7 +19,7 @@ import kotlinx.coroutines.launch
 @Composable
 fun ReportsScreen(repository: MiroFishRepository) {
     val scope = rememberCoroutineScope()
-    var report by remember { mutableStateOf<ReportResponse?>(null) }
+    var report by remember { mutableStateOf<ReportDetailResponse?>(null) }
     var chatQuery by remember { mutableStateOf("") }
     var chatAnswer by remember { mutableStateOf<String?>(null) }
     var isLoading by remember { mutableStateOf(true) }
@@ -27,7 +27,8 @@ fun ReportsScreen(repository: MiroFishRepository) {
 
     LaunchedEffect(Unit) {
         scope.launch {
-            report = repository.getReport(null)
+            val result = repository.getReportDetail("default_report")
+            report = result.getOrNull()
             isLoading = false
         }
     }
@@ -61,9 +62,9 @@ fun ReportsScreen(repository: MiroFishRepository) {
                         if (isLoading) {
                             CircularProgressIndicator()
                         } else {
-                            Text(text = report?.summary ?: "Sin resumen disponible.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface)
+                            Text(text = report?.summary ?: "Sin informe disponible en el servidor.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface)
                             Spacer(modifier = Modifier.height(4.dp))
-                            Text("Sentimiento: ${report?.sentimentAnalysis}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.secondary)
+                            Text("Sentimiento: ${report?.sentiment_analysis ?: "N/D"}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.secondary)
                         }
                     }
                 }
@@ -73,7 +74,7 @@ fun ReportsScreen(repository: MiroFishRepository) {
                 Text("Puntos Clave del Análisis", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onBackground)
             }
 
-            items(report?.keyInsights ?: emptyList()) { insight ->
+            items(report?.key_insights ?: emptyList()) { insight ->
                 Card(
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
                     modifier = Modifier.fillMaxWidth()
@@ -108,8 +109,8 @@ fun ReportsScreen(repository: MiroFishRepository) {
                                 if (chatQuery.isNotBlank()) {
                                     isChatting = true
                                     scope.launch {
-                                        val resp = repository.chatWithReportAgent("report_agent", chatQuery)
-                                        chatAnswer = resp.response
+                                        val resp = repository.chatWithReportAgent("default_sim", chatQuery)
+                                        chatAnswer = resp.getOrNull()?.response
                                         isChatting = false
                                     }
                                 }

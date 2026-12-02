@@ -11,7 +11,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
-import com.example.data.remote.GraphResponse
+import com.example.data.remote.GraphResponseDto
 import com.example.data.repository.MiroFishRepository
 import kotlinx.coroutines.launch
 
@@ -19,12 +19,13 @@ import kotlinx.coroutines.launch
 @Composable
 fun GraphScreen(repository: MiroFishRepository) {
     val scope = rememberCoroutineScope()
-    var graphData by remember { mutableStateOf<GraphResponse?>(null) }
+    var graphData by remember { mutableStateOf<GraphResponseDto?>(null) }
     var isLoading by remember { mutableStateOf(true) }
 
     LaunchedEffect(Unit) {
         scope.launch {
-            graphData = repository.getKnowledgeGraph(null)
+            val result = repository.getKnowledgeGraph("default_graph")
+            graphData = result.getOrNull()
             isLoading = false
         }
     }

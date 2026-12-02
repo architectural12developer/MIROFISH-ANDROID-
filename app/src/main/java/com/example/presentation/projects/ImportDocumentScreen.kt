@@ -94,7 +94,7 @@ fun ImportDocumentScreen(
                     isUploading = true
                     scope.launch {
                         kotlinx.coroutines.delay(1200)
-                        repository.createProject("Proyecto Importado: $docName", description, docName)
+                        repository.createLocalProject("Proyecto Importado: $docName", description, docName)
                         isUploading = false
                         statusMessage = "¡Documento importado y procesado con éxito por el servidor Flask!"
                     }

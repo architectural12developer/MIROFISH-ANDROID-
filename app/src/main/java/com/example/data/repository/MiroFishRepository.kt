@@ -30,14 +30,14 @@ class MiroFishRepository(
             if (response.isSuccessful && response.body() != null) {
                 Result.success(response.body()!!)
             } else {
-                Result.success(HealthResponse("degraded", "1.0.0", "Servidor respondió con código ${response.code()}"))
+                Result.failure(Exception("Servidor respondió con código ${response.code()}"))
             }
         } catch (e: Exception) {
-            Result.success(HealthResponse("offline", "1.0.0", "Sin conexión con Flask (${e.localizedMessage})"))
+            Result.failure(e)
         }
     }
 
-    suspend fun createProject(name: String, description: String, documentName: String): Long {
+    suspend fun createLocalProject(name: String, description: String, documentName: String): Long {
         val entity = ProjectEntity(
             name = name,
             description = description,
@@ -45,6 +45,29 @@ class MiroFishRepository(
             status = "Borrador"
         )
         return database.projectDao().insertProject(entity)
+    }
+
+    suspend fun updateProjectRemoteIds(
+        localId: Long,
+        remoteProjectId: String?,
+        graphId: String?,
+        simulationId: String?,
+        reportId: String?,
+        taskId: String?,
+        status: String
+    ) {
+        val project = database.projectDao().getProjectById(localId)
+        if (project != null) {
+            val updated = project.copy(
+                remoteProjectId = remoteProjectId ?: project.remoteProjectId,
+                graphId = graphId ?: project.graphId,
+                simulationId = simulationId ?: project.simulationId,
+                reportId = reportId ?: project.reportId,
+                taskId = taskId ?: project.taskId,
+                status = status
+            )
+            database.projectDao().updateProject(updated)
+        }
     }
 
     suspend fun getProject(id: Long): ProjectEntity? {
@@ -55,123 +78,164 @@ class MiroFishRepository(
         database.projectDao().deleteProject(project)
     }
 
-    suspend fun getKnowledgeGraph(projectId: Long?): GraphResponse {
+    suspend fun generateOntologyAndProject(
+        localId: Long,
+        projectName: String,
+        requirement: String,
+        context: String,
+        file: File?
+    ): Result<Map<String, Any>> {
         return try {
             val api = getApiService()
-            val response = api.getKnowledgeGraph(projectId)
-            if (response.isSuccessful && response.body() != null) {
-                response.body()!!
+            val nameBody = projectName.toRequestBody("text/plain".toMediaTypeOrNull())
+            val reqBody = requirement.toRequestBody("text/plain".toMediaTypeOrNull())
+            val ctxBody = context.toRequestBody("text/plain".toMediaTypeOrNull())
+
+            val filePart = if (file != null && file.exists()) {
+                val reqFile = file.asRequestBody("application/octet-stream".toMediaTypeOrNull())
+                MultipartBody.Part.createFormData("files", file.name, reqFile)
             } else {
-                getFallbackGraph()
+                // Empty dummy part if no file
+                val emptyBody = "".toRequestBody("text/plain".toMediaTypeOrNull())
+                MultipartBody.Part.createFormData("files", "empty.txt", emptyBody)
+            }
+
+            val response = api.generateOntology(listOf(filePart), nameBody, reqBody, ctxBody)
+            if (response.isSuccessful && response.body() != null) {
+                val body = response.body()!!
+                val remoteProjId = body["project_id"]?.toString()
+                val taskId = body["task_id"]?.toString()
+                updateProjectRemoteIds(localId, remoteProjId, null, null, null, taskId, "Analizando")
+                Result.success(body)
+            } else {
+                Result.failure(Exception("Error en servidor Flask: ${response.code()}"))
             }
         } catch (e: Exception) {
-            getFallbackGraph()
+            Result.failure(e)
         }
     }
 
-    private fun getFallbackGraph(): GraphResponse {
-        return GraphResponse(
-            nodes = listOf(
-                GraphNode("1", "Analista de Mercado", "Agente", mapOf("rol" to "Economista", "influencia" to "Alta")),
-                GraphNode("2", "Director de Operaciones", "Agente", mapOf("rol" to "Estratega", "influencia" to "Media")),
-                GraphNode("3", "Inversor Clave", "Stakeholder", mapOf("rol" to "Financiador", "influencia" to "Crítica")),
-                GraphNode("4", "Regulación Vigente", "Documento", mapOf("tipo" to "Legal", "estado" to "Activo"))
-            ),
-            edges = listOf(
-                GraphEdge("1", "2", "Colabora en estrategia"),
-                GraphEdge("3", "1", "Financia análisis"),
-                GraphEdge("2", "4", "Cumple con")
-            )
-        )
-    }
-
-    suspend fun startSimulation(projectId: Long, topic: String, rounds: Int, agentCount: Int): SimulationStatusResponse {
+    suspend fun buildGraph(localId: Long, remoteProjectId: String): Result<TaskStatusResponse> {
         return try {
             val api = getApiService()
-            val response = api.startSimulation(SimulationStartRequest(projectId, topic, rounds, agentCount))
+            val response = api.buildGraph(mapOf("project_id" to remoteProjectId, "force" to true))
             if (response.isSuccessful && response.body() != null) {
-                response.body()!!
+                val task = response.body()!!
+                updateProjectRemoteIds(localId, remoteProjectId, null, null, null, task.task_id, "Construyendo Grafo")
+                Result.success(task)
             } else {
-                SimulationStatusResponse("running", 1, rounds, 0.2f, listOf("Agente 1", "Agente 2", "Agente 3"))
+                Result.failure(Exception("Error al construir grafo: ${response.code()}"))
             }
         } catch (e: Exception) {
-            SimulationStatusResponse("running", 1, rounds, 0.25f, listOf("Analista AI", "Estratega AI", "Crítico AI"))
+            Result.failure(e)
         }
     }
 
-    suspend fun getSimulationStatus(projectId: Long?): SimulationStatusResponse {
+    suspend fun getTaskStatus(taskId: String): Result<TaskStatusResponse> {
         return try {
             val api = getApiService()
-            val response = api.getSimulationStatus(projectId)
+            val response = api.getTaskStatus(taskId)
             if (response.isSuccessful && response.body() != null) {
-                response.body()!!
+                Result.success(response.body()!!)
             } else {
-                SimulationStatusResponse("completed", 5, 5, 1.0f, listOf("Analista AI", "Estratega AI", "Crítico AI"))
+                Result.failure(Exception("Error consultando tarea: ${response.code()}"))
             }
         } catch (e: Exception) {
-            SimulationStatusResponse("completed", 5, 5, 1.0f, listOf("Analista AI", "Estratega AI"))
+            Result.failure(e)
         }
     }
 
-    suspend fun getInteractions(projectId: Long?): List<SimulationInteraction> {
+    suspend fun getKnowledgeGraph(graphId: String): Result<GraphResponseDto> {
         return try {
             val api = getApiService()
-            val response = api.getInteractions(projectId)
+            val response = api.getGraphData(graphId)
             if (response.isSuccessful && response.body() != null) {
-                response.body()!!
+                Result.success(response.body()!!)
             } else {
-                getFallbackInteractions()
+                Result.failure(Exception("Error obteniendo datos del grafo: ${response.code()}"))
             }
         } catch (e: Exception) {
-            getFallbackInteractions()
+            Result.failure(e)
         }
     }
 
-    private fun getFallbackInteractions(): List<SimulationInteraction> {
-        return listOf(
-            SimulationInteraction("1", "Analista AI", "El impacto de la nueva normativa en el sector será positivo a mediano plazo.", "10:42", "Positivo"),
-            SimulationInteraction("2", "Estratega AI", "Debemos reorientar la inversión hacia los nodos de mayor conectividad detectados en el grafo.", "10:44", "Neutral"),
-            SimulationInteraction("3", "Inversor Clave", "Confío en la proyección de crecimiento del modelo multiagente OASIS.", "10:45", "Muy Positivo")
-        )
-    }
-
-    suspend fun getReport(projectId: Long?): ReportResponse {
+    suspend fun createAndStartSimulation(localId: Long, remoteProjectId: String, graphId: String?, rounds: Int): Result<SimulationStatusDto> {
         return try {
             val api = getApiService()
-            val response = api.getReport(projectId)
-            if (response.isSuccessful && response.body() != null) {
-                response.body()!!
+            val createRes = api.createSimulation(CreateSimulationRequest(remoteProjectId, graphId, true, true))
+            if (!createRes.isSuccessful || createRes.body() == null) {
+                return Result.failure(Exception("Error creando simulación: ${createRes.code()}"))
+            }
+            val simId = createRes.body()!!.simulation_id
+            updateProjectRemoteIds(localId, remoteProjectId, graphId, simId, null, null, "Simulando")
+
+            api.prepareSimulation(PrepareSimulationRequest(simId))
+            val startRes = api.startSimulation(StartSimulationRequest(simId, max_rounds = rounds))
+            if (startRes.isSuccessful && startRes.body() != null) {
+                Result.success(startRes.body()!!)
             } else {
-                getFallbackReport()
+                Result.failure(Exception("Error iniciando simulación: ${startRes.code()}"))
             }
         } catch (e: Exception) {
-            getFallbackReport()
+            Result.failure(e)
         }
     }
 
-    private fun getFallbackReport(): ReportResponse {
-        return ReportResponse(
-            summary = "Informe de simulación multiagente completado con éxito utilizando el motor OASIS y CAMEL-AI. Se analizaron 4 entidades clave y 50 interacciones de agentes.",
-            keyInsights = listOf(
-                "Alta cohesión en las decisiones estratégicas de los agentes económicos.",
-                "El grafo de conocimiento muestra resiliencia ante cambios regulatorios.",
-                "Consenso favorable alcanzado en la ronda final de simulación."
-            ),
-            sentimentAnalysis = "Optimista (84% de opiniones favorables)"
-        )
-    }
-
-    suspend fun chatWithReportAgent(agentId: String, prompt: String): AgentChatResponse {
+    suspend fun getSimulationPosts(simulationId: String): Result<List<SimulationPostDto>> {
         return try {
             val api = getApiService()
-            val response = api.chatWithReportAgent(AgentChatRequest(agentId, prompt))
+            val response = api.getSimulationPosts(simulationId)
             if (response.isSuccessful && response.body() != null) {
-                response.body()!!
+                Result.success(response.body()!!)
             } else {
-                AgentChatResponse("Analizando consulta con ReportAgent: '$prompt'. Los datos confirman una tendencia estable en el sistema.", "ReportAgent AI")
+                Result.failure(Exception("Error obteniendo publicaciones: ${response.code()}"))
             }
         } catch (e: Exception) {
-            AgentChatResponse("ReportAgent AI (Modo Local): He procesado tu solicitud sobre '$prompt'. Las métricas del motor de simulación indican estabilidad y convergencia óptima.", "ReportAgent AI")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun generateReport(localId: Long, simulationId: String): Result<TaskStatusResponse> {
+        return try {
+            val api = getApiService()
+            val response = api.generateReport(GenerateReportRequest(simulationId))
+            if (response.isSuccessful && response.body() != null) {
+                val task = response.body()!!
+                updateProjectRemoteIds(localId, null, null, simulationId, null, task.task_id, "Generando Informe")
+                Result.success(task)
+            } else {
+                Result.failure(Exception("Error generando informe: ${response.code()}"))
+            }
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun getReportDetail(reportId: String): Result<ReportDetailResponse> {
+        return try {
+            val api = getApiService()
+            val response = api.getReport(reportId)
+            if (response.isSuccessful && response.body() != null) {
+                Result.success(response.body()!!)
+            } else {
+                Result.failure(Exception("Error obteniendo informe: ${response.code()}"))
+            }
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun chatWithReportAgent(simulationId: String, message: String): Result<ReportChatResponse> {
+        return try {
+            val api = getApiService()
+            val response = api.chatWithReportAgent(ReportChatRequest(simulationId, message))
+            if (response.isSuccessful && response.body() != null) {
+                Result.success(response.body()!!)
+            } else {
+                Result.failure(Exception("Error comunicando con ReportAgent: ${response.code()}"))
+            }
+        } catch (e: Exception) {
+            Result.failure(e)
         }
     }
 }

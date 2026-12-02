@@ -119,8 +119,8 @@ fun AgentsScreen(repository: MiroFishRepository) {
                             if (interviewPrompt.isNotBlank()) {
                                 isInterviewing = true
                                 scope.launch {
-                                    val resp = repository.chatWithReportAgent("agent_1", interviewPrompt)
-                                    interviewResponse = resp.response
+                                    val resp = repository.chatWithReportAgent("default_sim", interviewPrompt)
+                                    interviewResponse = resp.getOrNull()?.response
                                     isInterviewing = false
                                 }
                             }

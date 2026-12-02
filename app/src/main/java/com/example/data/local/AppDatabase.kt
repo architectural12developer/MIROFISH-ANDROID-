@@ -11,6 +11,11 @@ data class ProjectEntity(
     val description: String,
     val documentName: String,
     val status: String, // "Borrador", "Analizando", "Simulando", "Completado"
+    val remoteProjectId: String? = null,
+    val graphId: String? = null,
+    val simulationId: String? = null,
+    val reportId: String? = null,
+    val taskId: String? = null,
     val createdAt: Long = System.currentTimeMillis()
 )
 
@@ -35,6 +40,9 @@ interface ProjectDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertProject(project: ProjectEntity): Long
 
+    @Update
+    suspend fun updateProject(project: ProjectEntity)
+
     @Delete
     suspend fun deleteProject(project: ProjectEntity)
 }
@@ -51,7 +59,7 @@ interface SimulationDao {
     suspend fun clearLogsForProject(projectId: Long)
 }
 
-@Database(entities = [ProjectEntity::class, SimulationLogEntity::class], version = 1, exportSchema = false)
+@Database(entities = [ProjectEntity::class, SimulationLogEntity::class], version = 2, exportSchema = false)
 abstract class AppDatabase : RoomDatabase() {
     abstract fun projectDao(): ProjectDao
     abstract fun simulationDao(): SimulationDao
@@ -65,7 +73,9 @@ abstract class AppDatabase : RoomDatabase() {
                     context.applicationContext,
                     AppDatabase::class.java,
                     "mirofish_database"
-                ).build()
+                )
+                    .fallbackToDestructiveMigration()
+                    .build()
                 INSTANCE = instance
                 instance
             }

@@ -158,7 +158,7 @@ fun ProjectsScreen(
                 Button(onClick = {
                     if (newName.isNotBlank()) {
                         scope.launch {
-                            repository.createProject(newName, newDesc, newDoc)
+                            repository.createLocalProject(newName, newDesc, newDoc)
                             showCreateDialog = false
                             newName = ""
                             newDesc = ""
