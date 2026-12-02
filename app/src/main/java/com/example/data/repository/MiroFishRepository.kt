@@ -173,10 +173,13 @@ class MiroFishRepository(
             }
             val createRes = api.createSimulation(CreateSimulationRequest(remoteProjectId, graphId))
             if (!createRes.isSuccessful || createRes.body() == null) {
-                return Result.failure(Exception("Error creando simulación: ${createRes.code()}"))
+                return Result.failure(Exception("Error creando simulación: HTTP ${createRes.code()}"))
             }
             val simId = createRes.body()!!.simulation_id
-            updateProjectRemoteIds(localId, remoteProjectId, graphId, simId, null, null, "Simulando")
+            if (simId.isBlank()) {
+                return Result.failure(Exception("El servidor no devolvió un simulation_id válido."))
+            }
+            updateProjectRemoteIds(localId, remoteProjectId, graphId, simId, null, null, "Preparando simulación")
 
             val prepareRes = api.prepareSimulation(PrepareSimulationRequest(simId))
             if (!prepareRes.isSuccessful || prepareRes.body() == null) {
@@ -185,7 +188,7 @@ class MiroFishRepository(
 
             val startRes = api.startSimulation(StartSimulationRequest(simId, max_rounds = rounds))
             if (startRes.isSuccessful && startRes.body() != null) {
-                updateProjectRemoteIds(localId, remoteProjectId, graphId, simId, null, null, "Simulando")
+                updateProjectRemoteIds(localId, remoteProjectId, graphId, simId, null, null, "Simulación en ejecución")
                 Result.success(startRes.body()!!)
             } else {
                 Result.failure(Exception("Error iniciando simulación: HTTP ${startRes.code()}"))
@@ -195,14 +198,32 @@ class MiroFishRepository(
         }
     }
 
-    suspend fun getSimulationPosts(simulationId: String): Result<List<SimulationPostDto>> {
+    suspend fun getSimulationRunStatus(simulationId: String): Result<SimulationStatusDto> {
         return try {
-            val api = getApiService()
-            val response = api.getSimulationPosts(simulationId)
+            if (simulationId.isBlank()) {
+                return Result.failure(IllegalArgumentException("El identificador remoto de simulación está vacío."))
+            }
+            val response = getApiService().getRunStatus(simulationId)
             if (response.isSuccessful && response.body() != null) {
                 Result.success(response.body()!!)
             } else {
-                Result.failure(Exception("Error obteniendo publicaciones: ${response.code()}"))
+                Result.failure(Exception("Error consultando estado de simulación: HTTP ${response.code()}"))
+            }
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun getSimulationPosts(simulationId: String): Result<List<SimulationPostDto>> {
+        return try {
+            if (simulationId.isBlank()) {
+                return Result.failure(IllegalArgumentException("El identificador remoto de simulación está vacío."))
+            }
+            val response = getApiService().getSimulationPosts(simulationId)
+            if (response.isSuccessful && response.body() != null) {
+                Result.success(response.body()!!)
+            } else {
+                Result.failure(Exception("Error obteniendo publicaciones: HTTP ${response.code()}"))
             }
         } catch (e: Exception) {
             Result.failure(e)
