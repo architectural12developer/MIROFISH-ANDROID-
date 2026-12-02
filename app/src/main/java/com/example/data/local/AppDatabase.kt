@@ -2,6 +2,8 @@ package com.example.data.local
 
 import android.content.Context
 import androidx.room.*
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import kotlinx.coroutines.flow.Flow
 
 @Entity(tableName = "projects")
@@ -10,7 +12,7 @@ data class ProjectEntity(
     val name: String,
     val description: String,
     val documentName: String,
-    val status: String, // "Borrador", "Analizando", "Simulando", "Completado"
+    val status: String,
     val remoteProjectId: String? = null,
     val graphId: String? = null,
     val simulationId: String? = null,
@@ -59,25 +61,44 @@ interface SimulationDao {
     suspend fun clearLogsForProject(projectId: Long)
 }
 
-@Database(entities = [ProjectEntity::class, SimulationLogEntity::class], version = 2, exportSchema = false)
+@Database(
+    entities = [ProjectEntity::class, SimulationLogEntity::class],
+    version = 2,
+    exportSchema = false
+)
 abstract class AppDatabase : RoomDatabase() {
     abstract fun projectDao(): ProjectDao
     abstract fun simulationDao(): SimulationDao
 
     companion object {
+        /**
+         * Adds the remote MiroFish identifiers to existing projects without dropping
+         * projects or simulation logs created by version 1 of the app.
+         */
+        private val MIGRATION_1_2 = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE projects ADD COLUMN remoteProjectId TEXT")
+                db.execSQL("ALTER TABLE projects ADD COLUMN graphId TEXT")
+                db.execSQL("ALTER TABLE projects ADD COLUMN simulationId TEXT")
+                db.execSQL("ALTER TABLE projects ADD COLUMN reportId TEXT")
+                db.execSQL("ALTER TABLE projects ADD COLUMN taskId TEXT")
+            }
+        }
+
+        @Volatile
         private var INSTANCE: AppDatabase? = null
 
         fun getDatabase(context: Context): AppDatabase {
             return INSTANCE ?: synchronized(this) {
-                val instance = Room.databaseBuilder(
+                INSTANCE ?: Room.databaseBuilder(
                     context.applicationContext,
                     AppDatabase::class.java,
                     "mirofish_database"
                 )
-                    .fallbackToDestructiveMigration()
+                    .addMigrations(MIGRATION_1_2)
+                    // Never use fallbackToDestructiveMigration(): it can erase user data.
                     .build()
-                INSTANCE = instance
-                instance
+                    .also { INSTANCE = it }
             }
         }
     }

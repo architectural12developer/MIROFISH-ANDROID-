@@ -86,19 +86,22 @@ class MiroFishRepository(
         file: File?
     ): Result<Map<String, Any>> {
         return try {
+            if (file == null || !file.isFile || file.length() == 0L) {
+                return Result.failure(IllegalArgumentException("Selecciona un documento válido antes de iniciar la importación."))
+            }
             val api = getApiService()
             val nameBody = projectName.toRequestBody("text/plain".toMediaTypeOrNull())
             val reqBody = requirement.toRequestBody("text/plain".toMediaTypeOrNull())
             val ctxBody = context.toRequestBody("text/plain".toMediaTypeOrNull())
 
-            val filePart = if (file != null && file.exists()) {
-                val reqFile = file.asRequestBody("application/octet-stream".toMediaTypeOrNull())
-                MultipartBody.Part.createFormData("files", file.name, reqFile)
-            } else {
-                // Empty dummy part if no file
-                val emptyBody = "".toRequestBody("text/plain".toMediaTypeOrNull())
-                MultipartBody.Part.createFormData("files", "empty.txt", emptyBody)
+            val mimeType = when (file.extension.lowercase()) {
+                "pdf" -> "application/pdf"
+                "txt" -> "text/plain"
+                "md", "markdown" -> "text/markdown"
+                else -> "application/octet-stream"
             }
+            val requestFile = file.asRequestBody(mimeType.toMediaTypeOrNull())
+            val filePart = MultipartBody.Part.createFormData("files", file.name, requestFile)
 
             val response = api.generateOntology(listOf(filePart), nameBody, reqBody, ctxBody)
             if (response.isSuccessful && response.body() != null) {
@@ -118,7 +121,10 @@ class MiroFishRepository(
     suspend fun buildGraph(localId: Long, remoteProjectId: String): Result<TaskStatusResponse> {
         return try {
             val api = getApiService()
-            val response = api.buildGraph(mapOf("project_id" to remoteProjectId, "force" to true))
+            if (remoteProjectId.isBlank()) {
+                return Result.failure(IllegalArgumentException("El proyecto todavía no tiene un identificador remoto de MiroFish."))
+            }
+            val response = api.buildGraph(mapOf("project_id" to remoteProjectId))
             if (response.isSuccessful && response.body() != null) {
                 val task = response.body()!!
                 updateProjectRemoteIds(localId, remoteProjectId, null, null, null, task.task_id, "Construyendo Grafo")
@@ -162,19 +168,46 @@ class MiroFishRepository(
     suspend fun createAndStartSimulation(localId: Long, remoteProjectId: String, graphId: String?, rounds: Int): Result<SimulationStatusDto> {
         return try {
             val api = getApiService()
-            val createRes = api.createSimulation(CreateSimulationRequest(remoteProjectId, graphId, true, true))
+            if (remoteProjectId.isBlank()) {
+                return Result.failure(IllegalArgumentException("El proyecto todavía no tiene un identificador remoto de MiroFish."))
+            }
+            val createRes = api.createSimulation(CreateSimulationRequest(remoteProjectId, graphId))
             if (!createRes.isSuccessful || createRes.body() == null) {
-                return Result.failure(Exception("Error creando simulación: ${createRes.code()}"))
+                return Result.failure(Exception("Error creando simulación: HTTP ${createRes.code()}"))
             }
             val simId = createRes.body()!!.simulation_id
-            updateProjectRemoteIds(localId, remoteProjectId, graphId, simId, null, null, "Simulando")
+            if (simId.isBlank()) {
+                return Result.failure(Exception("El servidor no devolvió un simulation_id válido."))
+            }
+            updateProjectRemoteIds(localId, remoteProjectId, graphId, simId, null, null, "Preparando simulación")
 
-            api.prepareSimulation(PrepareSimulationRequest(simId))
+            val prepareRes = api.prepareSimulation(PrepareSimulationRequest(simId))
+            if (!prepareRes.isSuccessful || prepareRes.body() == null) {
+                return Result.failure(Exception("No se pudo preparar la simulación: HTTP ${prepareRes.code()}"))
+            }
+
             val startRes = api.startSimulation(StartSimulationRequest(simId, max_rounds = rounds))
             if (startRes.isSuccessful && startRes.body() != null) {
+                updateProjectRemoteIds(localId, remoteProjectId, graphId, simId, null, null, "Simulación en ejecución")
                 Result.success(startRes.body()!!)
             } else {
-                Result.failure(Exception("Error iniciando simulación: ${startRes.code()}"))
+                Result.failure(Exception("Error iniciando simulación: HTTP ${startRes.code()}"))
+            }
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun getSimulationRunStatus(simulationId: String): Result<SimulationStatusDto> {
+        return try {
+            if (simulationId.isBlank()) {
+                return Result.failure(IllegalArgumentException("El identificador remoto de simulación está vacío."))
+            }
+            val response = getApiService().getRunStatus(simulationId)
+            if (response.isSuccessful && response.body() != null) {
+                Result.success(response.body()!!)
+            } else {
+                Result.failure(Exception("Error consultando estado de simulación: HTTP ${response.code()}"))
             }
         } catch (e: Exception) {
             Result.failure(e)
@@ -183,12 +216,14 @@ class MiroFishRepository(
 
     suspend fun getSimulationPosts(simulationId: String): Result<List<SimulationPostDto>> {
         return try {
-            val api = getApiService()
-            val response = api.getSimulationPosts(simulationId)
+            if (simulationId.isBlank()) {
+                return Result.failure(IllegalArgumentException("El identificador remoto de simulación está vacío."))
+            }
+            val response = getApiService().getSimulationPosts(simulationId)
             if (response.isSuccessful && response.body() != null) {
                 Result.success(response.body()!!)
             } else {
-                Result.failure(Exception("Error obteniendo publicaciones: ${response.code()}"))
+                Result.failure(Exception("Error obteniendo publicaciones: HTTP ${response.code()}"))
             }
         } catch (e: Exception) {
             Result.failure(e)
@@ -225,10 +260,14 @@ class MiroFishRepository(
         }
     }
 
-    suspend fun chatWithReportAgent(simulationId: String, message: String): Result<ReportChatResponse> {
+    suspend fun chatWithReportAgent(
+        simulationId: String,
+        message: String,
+        chatHistory: List<Map<String, String>> = emptyList()
+    ): Result<ReportChatResponse> {
         return try {
             val api = getApiService()
-            val response = api.chatWithReportAgent(ReportChatRequest(simulationId, message))
+            val response = api.chatWithReportAgent(ReportChatRequest(simulationId, message, chatHistory))
             if (response.isSuccessful && response.body() != null) {
                 Result.success(response.body()!!)
             } else {
